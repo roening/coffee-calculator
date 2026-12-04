@@ -98,6 +98,63 @@
             color: var(--accent);
             border-color: var(--accent);
         }
+        /* Seletor de receitas exclusivo da V60 */
+        #v60-recipe-controls { display: none; }
+        .recipe-note {
+            display: none;
+            margin-top: 10px;
+            background: #1e1e1e;
+            border: 1px dashed #333;
+            border-radius: 14px;
+            padding: 12px 14px;
+            text-align: center;
+            font-size: 0.8rem;
+            line-height: 1.4;
+            color: var(--dim);
+        }
+        .recipe-note strong { color: var(--accent); }
+
+        /* Tooltip de dica (hover no desktop, toque no celular) */
+        .tip { position: relative; display: inline-block; margin-left: 6px; vertical-align: middle; }
+        .tip-btn {
+            width: 18px;
+            height: 18px;
+            padding: 0;
+            border-radius: 50%;
+            border: 1px solid var(--accent);
+            background: transparent;
+            color: var(--accent);
+            font-size: 0.65rem;
+            font-weight: 800;
+            line-height: 16px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+        }
+        .tip-text {
+            position: absolute;
+            bottom: calc(100% + 8px);
+            left: 50%;
+            transform: translateX(-50%);
+            width: min(240px, 70vw);
+            background: #2a2a2a;
+            border: 1px solid var(--accent);
+            border-radius: 12px;
+            padding: 10px 12px;
+            font-size: 0.75rem;
+            font-weight: 500;
+            line-height: 1.4;
+            color: var(--text);
+            text-align: left;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+            z-index: 10;
+            opacity: 0;
+            visibility: hidden;
+            transition: opacity 0.15s;
+        }
+        .tip-text strong { color: var(--accent); }
+        .tip.open .tip-text { opacity: 1; visibility: visible; }
+        @media (hover: hover) {
+            .tip:hover .tip-text { opacity: 1; visibility: visible; }
+        }
 
         .size-grid {
             display: grid;
@@ -237,6 +294,17 @@
             <option value="french">Prensa Francesa</option>
             <option value="cm401">Ninja CM401</option>
         </select>
+    </div>
+
+    <!-- Seletor de Receita (apenas V60) -->
+    <div class="form-group" id="v60-recipe-controls">
+        <label>Receita</label>
+        <select id="v60-recipe" onchange="setV60Recipe(this.value)">
+            <option value="custom">Custom</option>
+            <option value="tetsu46">4:6 (Tetsu Kasuya)</option>
+            <option value="tetsu10">10-pour (Tetsu Kasuya)</option>
+        </select>
+        <div class="recipe-note" id="v60-recipe-note"></div>
     </div>
 
     <!-- Controles Manuais (V60 / Prensa Francesa) -->
@@ -397,8 +465,66 @@
         }
     };
 
+    // Início (s) de cada vertida do 10-pour: bloom em 0:00, depois 0:30 a 2:30 a cada 15 s
+    const TEN_POUR_TIMES = [0, 30, 45, 60, 75, 90, 105, 120, 135, 150];
+
+    function formatClock(sec) {
+        return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    }
+
+    // Receitas pré-definidas da V60. Os tempos seguem a receita original e não são
+    // ajustáveis; as quantidades vêm pré-preenchidas e as vertidas escalam com a água.
+    const V60_RECIPES = {
+        tetsu46: {
+            defaultCoffee: 20, defaultVolume: 300, defaultRatio: 15,
+            grind: "26 clks", temp: "92°C", time: "3:30",
+            targets: [45, 90, 130, 160],
+            finalSeconds: 210,
+            // 40% em 2 vertidas (doçura/acidez) + 60% em 3 vertidas iguais (corpo).
+            // Padrão equilibrado: 1º ataque de 20% (60 ml em 300 ml).
+            getSteps: (v, coffee) => [
+                {
+                    t: "0:00 (Vertida 1)", val: Math.round(v * 0.2),
+                    tip: `O 1º ataque pode ter <strong>${Math.round(v * 50 / 300)} ml</strong> para um café mais doce ` +
+                         `ou <strong>${Math.round(v * 70 / 300)} ml</strong> para mais ácido. ` +
+                         `A 2ª vertida completa até ${Math.round(v * 0.4)} ml.`
+                },
+                { t: "0:45 (Vertida 2)", val: Math.round(v * 0.4) },
+                { t: "1:30 (Vertida 3)", val: Math.round(v * 0.6) },
+                { t: "2:10 (Vertida 4)", val: Math.round(v * 0.8) },
+                { t: "2:40 (Vertida 5)", val: v }
+            ]
+        },
+        tetsu10: {
+            defaultCoffee: 20, defaultVolume: 300, defaultRatio: 15,
+            grind: "32 clks", temp: "95–96°C", time: "3:30",
+            note: "Moagem super grossa, mais grossa que Chemex (≈ 40 cliques no Comandante).",
+            // Bloom de 30 s e depois uma vertida a cada 15 s: aviso mais curto
+            // para o alerta não ficar ligado quase o tempo todo.
+            targets: TEN_POUR_TIMES.slice(1),
+            warnSeconds: 3,
+            finalSeconds: 210,
+            // 10 vertidas iguais de 10% (30 ml em 300 ml)
+            getSteps: (v, coffee) => TEN_POUR_TIMES.map((sec, i) => {
+                const step = {
+                    t: `${formatClock(sec)} (${i === 0 ? 'Bloom' : `Vertida ${i + 1}`})`,
+                    val: Math.round(v * (i + 1) / 10)
+                };
+                if (i === 0) {
+                    step.tip = `Só o bloom espera 30 s; depois é uma vertida de <strong>${Math.round(v / 10)} ml</strong> ` +
+                               `a cada 15 s. Cada vertida deve drenar antes da próxima, sem empoçar.`;
+                } else if (i === TEN_POUR_TIMES.length - 1) {
+                    step.tip = `A drenagem termina por volta de <strong>3:30</strong>. Café ralo? Moa um pouco mais fino ` +
+                               `ou gire levemente o server durante o preparo.`;
+                }
+                return step;
+            })
+        }
+    };
+
     let state = {
         method: 'v60',
+        v60Recipe: 'custom',
         cm401Style: 'classic',
         cm401Size: 'cup',
         ratios: { ...DEFAULT_RATIOS }
@@ -410,6 +536,9 @@
             if (!raw) return;
             const parsed = JSON.parse(raw);
             if (parsed.method && CONFIG[parsed.method]) state.method = parsed.method;
+            if (parsed.v60Recipe === 'custom' || V60_RECIPES[parsed.v60Recipe]) {
+                state.v60Recipe = parsed.v60Recipe;
+            }
             if (parsed.cm401Style && ['classic', 'rich', 'specialty'].includes(parsed.cm401Style)) {
                 state.cm401Style = parsed.cm401Style;
             }
@@ -426,6 +555,16 @@
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
         } catch (e) {}
+    }
+
+    // Receita pré-definida ativa (null quando Custom ou fora da V60)
+    function getActiveRecipe() {
+        if (state.method !== 'v60') return null;
+        return V60_RECIPES[state.v60Recipe] || null;
+    }
+
+    function getActiveConfig() {
+        return getActiveRecipe() || CONFIG[state.method];
     }
 
     let audioCtx = null;
@@ -490,8 +629,7 @@
     }
 
     function checkAlerts(previousSeconds) {
-        const mKey = document.getElementById('method').value;
-        const conf = CONFIG[mKey];
+        const conf = getActiveConfig();
         if (!conf || !conf.finalSeconds) return;
         
         if (!finishAlarmPlayed && previousSeconds < conf.finalSeconds && seconds >= conf.finalSeconds) {
@@ -503,9 +641,10 @@
         }
 
         let isWarning = false;
+        const warnSeconds = conf.warnSeconds ?? 5;
         conf.targets.forEach(target => {
             const diff = target - seconds;
-            if (diff >= 0 && diff <= 5) {
+            if (diff >= 0 && diff <= warnSeconds) {
                 isWarning = true;
                 if (diff === 0) playBeep(2000, 0.4, 1.0); 
                 else playBeep(3200, 0.12, 1.0); 
@@ -588,13 +727,62 @@
         renderCm401();
     }
 
+    function renderV60Recipe() {
+        document.getElementById('v60-recipe').value = state.v60Recipe;
+
+        const recipe = getActiveRecipe();
+        const noteEl = document.getElementById('v60-recipe-note');
+        if (recipe) {
+            noteEl.innerHTML = `<strong>${recipe.defaultCoffee} g · ${recipe.defaultVolume} ml · 1:${recipe.defaultRatio} · ${recipe.temp}</strong><br>` +
+                (recipe.note ? `${recipe.note}<br>` : '') +
+                `Tempos fixos da receita; as vertidas escalam com a água.`;
+            noteEl.style.display = 'block';
+        } else {
+            noteEl.style.display = 'none';
+        }
+    }
+
+    function renderTip(html) {
+        return `<span class="tip">` +
+            `<button type="button" class="tip-btn" aria-label="Dica" aria-expanded="false" onclick="toggleTip(this)">i</button>` +
+            `<span class="tip-text" role="tooltip">${html}</span>` +
+            `</span>`;
+    }
+
+    function toggleTip(btn) {
+        const open = btn.parentElement.classList.toggle('open');
+        btn.setAttribute('aria-expanded', String(open));
+    }
+
+    // Toque fora do tooltip fecha (no celular não há hover)
+    document.addEventListener('click', (e) => {
+        document.querySelectorAll('.tip.open').forEach(tip => {
+            if (!tip.contains(e.target)) {
+                tip.classList.remove('open');
+                tip.querySelector('.tip-btn').setAttribute('aria-expanded', 'false');
+            }
+        });
+    });
+
+    function setV60Recipe(recipeId) {
+        if (recipeId !== 'custom' && !V60_RECIPES[recipeId]) return;
+        state.v60Recipe = recipeId;
+        savePrefs();
+        resetTimer();
+        applyMethodUI();
+        onVolumeInput();
+    }
+
     function applyMethodUI() {
         const m = state.method;
         const isCm = m === 'cm401';
+        const isV60 = m === 'v60';
 
         document.getElementById('method').value = m;
+        document.getElementById('v60-recipe-controls').style.display = isV60 ? 'block' : 'none';
         document.getElementById('manual-controls').style.display = isCm ? 'none' : 'block';
         document.getElementById('cm401-controls').style.display = isCm ? 'block' : 'none';
+        if (isV60) renderV60Recipe();
 
         if (isCm) {
             renderCm401Buttons();
@@ -603,7 +791,15 @@
             document.getElementById('results').style.display = 'block';
             renderCm401();
         } else {
-            document.getElementById('ratio').value = state.ratios[m] ?? DEFAULT_RATIOS[m];
+            const recipe = getActiveRecipe();
+            if (recipe) {
+                document.getElementById('volume').value = recipe.defaultVolume;
+                document.getElementById('coffee').value = formatCoffee(recipe.defaultCoffee);
+                document.getElementById('ratio').value = recipe.defaultRatio;
+                lastEdited = 'volume';
+            } else {
+                document.getElementById('ratio').value = state.ratios[m] ?? DEFAULT_RATIOS[m];
+            }
             document.getElementById('cm401-results').style.display = 'none';
             document.getElementById('manual-results').style.display = 'block';
             document.getElementById('results').style.display = 'none';
@@ -657,7 +853,8 @@
 
     function onRatioInput() {
         const ratio = parseFloat(document.getElementById('ratio').value);
-        if (ratio && ratio > 0 && state.method !== 'cm401') {
+        // Ratio ajustado numa receita pré-definida não sobrescreve o ratio salvo do Custom
+        if (ratio && ratio > 0 && state.method !== 'cm401' && !getActiveRecipe()) {
             state.ratios[state.method] = ratio;
             savePrefs();
         }
@@ -766,14 +963,14 @@
         const ratio = parseFloat(document.getElementById('ratio').value);
         if (!vol) return;
 
-        const conf = CONFIG[mKey];
+        const conf = getActiveConfig();
         const coffee = roundBarista(vol / ratio);
         document.getElementById('r-coffee').innerText = formatCoffee(coffee) + "g";
         document.getElementById('r-grind').innerText = conf.grind;
         document.getElementById('r-temp').innerText = conf.temp;
         document.getElementById('r-time').innerText = conf.time;
         document.getElementById('r-table').innerHTML = conf.getSteps(vol, coffee).map(s => `
-            <tr><td>${s.t}</td><td class="val">${s.val} ml</td></tr>
+            <tr><td>${s.t}${s.tip ? renderTip(s.tip) : ''}</td><td class="val">${s.val} ml</td></tr>
         `).join('');
         document.getElementById('results').style.display = 'block';
         resetTimer();
@@ -783,7 +980,8 @@
         document.getElementById('volume').value = "";
         document.getElementById('coffee').value = "";
 
-        if (state.method !== 'cm401') {
+        // Em receita pré-definida, applyMethodUI restaura as medidas da receita
+        if (state.method !== 'cm401' && !getActiveRecipe()) {
             state.ratios[state.method] = DEFAULT_RATIOS[state.method];
             savePrefs();
         }
