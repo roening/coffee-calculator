@@ -302,6 +302,7 @@
         <select id="v60-recipe" onchange="setV60Recipe(this.value)">
             <option value="custom">Custom</option>
             <option value="tetsu46">4:6 (Tetsu Kasuya)</option>
+            <option value="tetsu10">10-pour (Tetsu Kasuya)</option>
         </select>
         <div class="recipe-note" id="v60-recipe-note"></div>
     </div>
@@ -464,6 +465,13 @@
         }
     };
 
+    // Início (s) de cada vertida do 10-pour: bloom em 0:00, depois 0:30 a 2:30 a cada 15 s
+    const TEN_POUR_TIMES = [0, 30, 45, 60, 75, 90, 105, 120, 135, 150];
+
+    function formatClock(sec) {
+        return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    }
+
     // Receitas pré-definidas da V60. Os tempos seguem a receita original e não são
     // ajustáveis; as quantidades vêm pré-preenchidas e as vertidas escalam com a água.
     const V60_RECIPES = {
@@ -486,6 +494,31 @@
                 { t: "2:10 (Vertida 4)", val: Math.round(v * 0.8) },
                 { t: "2:40 (Vertida 5)", val: v }
             ]
+        },
+        tetsu10: {
+            defaultCoffee: 20, defaultVolume: 300, defaultRatio: 15,
+            grind: "32 clks", temp: "95–96°C", time: "3:30",
+            note: "Moagem super grossa, mais grossa que Chemex (≈ 40 cliques no Comandante).",
+            // Bloom de 30 s e depois uma vertida a cada 15 s: aviso mais curto
+            // para o alerta não ficar ligado quase o tempo todo.
+            targets: TEN_POUR_TIMES.slice(1),
+            warnSeconds: 3,
+            finalSeconds: 210,
+            // 10 vertidas iguais de 10% (30 ml em 300 ml)
+            getSteps: (v, coffee) => TEN_POUR_TIMES.map((sec, i) => {
+                const step = {
+                    t: `${formatClock(sec)} (${i === 0 ? 'Bloom' : `Vertida ${i + 1}`})`,
+                    val: Math.round(v * (i + 1) / 10)
+                };
+                if (i === 0) {
+                    step.tip = `Só o bloom espera 30 s; depois é uma vertida de <strong>${Math.round(v / 10)} ml</strong> ` +
+                               `a cada 15 s. Cada vertida deve drenar antes da próxima, sem empoçar.`;
+                } else if (i === TEN_POUR_TIMES.length - 1) {
+                    step.tip = `A drenagem termina por volta de <strong>3:30</strong>. Café ralo? Moa um pouco mais fino ` +
+                               `ou gire levemente o server durante o preparo.`;
+                }
+                return step;
+            })
         }
     };
 
@@ -608,9 +641,10 @@
         }
 
         let isWarning = false;
+        const warnSeconds = conf.warnSeconds ?? 5;
         conf.targets.forEach(target => {
             const diff = target - seconds;
-            if (diff >= 0 && diff <= 5) {
+            if (diff >= 0 && diff <= warnSeconds) {
                 isWarning = true;
                 if (diff === 0) playBeep(2000, 0.4, 1.0); 
                 else playBeep(3200, 0.12, 1.0); 
@@ -700,6 +734,7 @@
         const noteEl = document.getElementById('v60-recipe-note');
         if (recipe) {
             noteEl.innerHTML = `<strong>${recipe.defaultCoffee} g · ${recipe.defaultVolume} ml · 1:${recipe.defaultRatio} · ${recipe.temp}</strong><br>` +
+                (recipe.note ? `${recipe.note}<br>` : '') +
                 `Tempos fixos da receita; as vertidas escalam com a água.`;
             noteEl.style.display = 'block';
         } else {
